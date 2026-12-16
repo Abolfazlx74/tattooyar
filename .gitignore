@@ -29,3 +29,6 @@ dist-ssr
 .env.*
 !.env.example
 .opencode/
+
+# Local offline AI background-removal model cache (downloaded once per machine)
+frontend/public/bg-removal-data/
