@@ -172,7 +172,8 @@ function TattooDecalPatch({
   const geometry = useMemo(() => {
     if (!geoMesh || !hitFrame) return null;
     const radius = isPreview ? neededRadius : Math.max(patchRadius, neededRadius);
-    return computeGeodesicDecalGeometry(geoMesh, hitFrame, radius);
+    const arapIterations = isPreview ? 3 : 14;
+    return computeGeodesicDecalGeometry(geoMesh, hitFrame, radius, arapIterations);
   }, [geoMesh, hitFrame, isPreview, isPreview ? neededRadius : patchRadius]);
 
   useEffect(() => {
@@ -484,9 +485,15 @@ function BodyModel({
   const computeHitFromEvent = useCallback(
     (e) => {
       if (!modelData.geoMesh || !e.face) return null;
-      return computeLocalHitFrame(modelData.geoMesh, e.object, e.point, e.face, camera);
+      return computeLocalHitFrame(
+        modelData.geoMesh,
+        e.object,
+        e.point,
+        e.face,
+        e.faceIndex
+      );
     },
-    [modelData.geoMesh, camera]
+    [modelData.geoMesh]
   );
 
   const handlePointerDown = (e) => {
