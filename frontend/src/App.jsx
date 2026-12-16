@@ -13,11 +13,9 @@ import {
   Sliders,
   CheckCircle2,
   X,
-  Layers,
   HelpCircle,
   Sun,
   RotateCw,
-  Info
 } from 'lucide-react';
 
 const BODY_PARTS = [
@@ -26,78 +24,50 @@ const BODY_PARTS = [
     name: 'نیم‌تنه بالا',
     path: '/models/body_parts/torso.glb',
     icon: '👕',
-    zones: [
-      { id: 0, label: 'سرشانه / سینه', rotOffset: 0 },
-      { id: 1, label: 'پهلوی چپ مدل', rotOffset: 90 },
-      { id: 2, label: 'پهلوی راست مدل', rotOffset: -90 },
-    ]
   },
   {
     id: 'arm_right',
     name: 'دست راست',
     path: '/models/body_parts/arm_right.glb',
     icon: '💪',
-    zones: [
-      { id: 0, label: 'دید از چپ مدل (FL)', rotOffset: 79 },
-      { id: 1, label: 'دید از راست مدل (FR)', rotOffset: 79 },
-      { id: 2, label: 'دید از بالا (FT)', rotOffset: 169 },
-      { id: 3, label: 'دید از پایین (FB)', rotOffset: -11 },
-    ]
   },
   {
     id: 'arm_left',
     name: 'دست چپ',
     path: '/models/body_parts/arm_left.glb',
     icon: '💪',
-    zones: [
-      { id: 0, label: 'دید از چپ مدل (FL)', rotOffset: 79 },
-      { id: 1, label: 'دید از راست مدل (FR)', rotOffset: 79 },
-      { id: 2, label: 'دید از بالا (FT)', rotOffset: 169 },
-      { id: 3, label: 'دید از پایین (FB)', rotOffset: -11 },
-    ]
   },
   {
     id: 'leg_right',
     name: 'پای راست',
     path: '/models/body_parts/leg_right.glb',
     icon: '🦵',
-    zones: [
-      { id: 2, label: 'دید از راست مدل', rotOffset: 0 },
-      { id: 3, label: 'ساق پا / رو‌به‌رو', rotOffset: 90 },
-      { id: 0, label: 'دید از چپ مدل', rotOffset: 0 },
-      { id: 1, label: 'پشت پا / دوقلو', rotOffset: 180 },
-    ]
   },
   {
     id: 'leg_left',
     name: 'پای چپ',
     path: '/models/body_parts/leg_left.glb',
     icon: '🦵',
-    zones: [
-      { id: 0, label: 'دید از راست مدل', rotOffset: 0 },
-      { id: 3, label: 'ساق پا / رو‌به‌رو', rotOffset: 90 },
-      { id: 2, label: 'دید از چپ مدل', rotOffset: 0 },
-      { id: 1, label: 'پشت پا / دوقلو', rotOffset: 180 },
-    ]
   },
   {
     id: 'head',
     name: 'سر',
     path: '/models/body_parts/head.glb',
     icon: '👤',
-    zones: [
-      { id: 0, label: 'دید صورت (FF)', rotOffset: 0 },
-      { id: 1, label: 'دید پشت سر (FB)', rotOffset: 180 },
-    ]
   },
   {
     id: 'full_body',
     name: 'بدن کامل',
     path: '/models/body_parts/full_body.glb',
     icon: '🧍',
-    zones: []
   },
 ];
+
+const DEFAULT_TRANSFORM = {
+  scale: 35,
+  rotZ: 0,
+  opacity: 92,
+};
 
 function PhysicsSlider({ label, value, min, max, unit = '', onChange }) {
   const [isDragging, setIsDragging] = useState(false);
@@ -219,11 +189,7 @@ export default function App() {
   const [selectedTattooId, setSelectedTattooId] = useState(null);
   const [isPlacingMode, setIsPlacingMode] = useState(false);
 
-  const [isUVMode, setIsUVMode] = useState(false);
-  const [activeUVZone, setActiveUVZone] = useState(0);
   const [showGuide, setShowGuide] = useState(false);
-  const [showFullBodyModal, setShowFullBodyModal] = useState(false);
-
   const [isSidebarOpen, setIsSidebarOpen] = useState(true);
   const [lightAngle, setLightAngle] = useState(45);
 
@@ -250,70 +216,49 @@ export default function App() {
     };
   }, []);
 
-  useEffect(() => {
-    if (selectedPart && selectedPart.zones && selectedPart.zones.length > 0) {
-      setActiveUVZone(selectedPart.zones[0].id);
-    } else {
-      setActiveUVZone(0);
-      setIsUVMode(false);
-    }
-  }, [selectedPart]);
-
   const activeTattoo = tattoos.find((t) => t.id === selectedTattooId) || null;
-  const currentTransform = (selectedTattooId && tattooTransforms[selectedTattooId]) || {
-    scale: 35,
-    rotZ: 0
-  };
+  const currentTransform = (selectedTattooId && tattooTransforms[selectedTattooId])
+    ? { ...DEFAULT_TRANSFORM, ...tattooTransforms[selectedTattooId] }
+    : DEFAULT_TRANSFORM;
 
   const updateTransform = (key, val) => {
     if (!selectedTattooId) return;
     setTattooTransforms((prev) => ({
       ...prev,
       [selectedTattooId]: {
-        ...(prev[selectedTattooId] || { scale: 35, rotZ: 0 }),
+        ...DEFAULT_TRANSFORM,
+        ...(prev[selectedTattooId] || {}),
         [key]: val
       }
     }));
   };
 
-  const handleToggleUVMode = () => {
-    if (selectedPart.id === 'full_body') {
-      setShowFullBodyModal(true);
-      return;
+  const handleSelectPart = (part) => {
+    if (part.id !== selectedPart.id) {
+      // Clear previous body-part placements while preserving all uploaded tattoo designs
+      setTattoos((prev) => prev.map((t) => ({ ...t, hitFrame: null })));
+      setSelectedPart(part);
     }
-    setIsUVMode(!isUVMode);
+    setStep(2);
   };
 
-  const handlePlaceTattoo = (point, normal, uv, channel, modeUsed) => {
+  const handlePlaceTattoo = (hitFrame) => {
     if (!selectedTattooId) return;
-    const currentZone = selectedPart.zones?.find((z) => z.id === channel);
-    const zoneOffset = currentZone?.rotOffset ?? 0;
-
     setTattoos((prev) =>
       prev.map((t) =>
         t.id === selectedTattooId
-          ? {
-              ...t,
-              position: [point.x, point.y, point.z],
-              normal: [normal.x, normal.y, normal.z],
-              hitUV: uv,
-              uvChannel: channel,
-              isUVMode: modeUsed,
-              zoneOffset: zoneOffset
-            }
+          ? { ...t, hitFrame }
           : t
       )
     );
   };
 
   const handleFileUpload = (files) => {
-    const newItems = Array.from(files).filter(f => f.type.startsWith('image/')).map((file) => ({
+    const newItems = Array.from(files).filter((f) => f.type.startsWith('image/')).map((file) => ({
       id: `${Date.now()}_${Math.random().toString(36).substr(2, 9)}`,
       name: file.name,
       url: URL.createObjectURL(file),
-      position: null,
-      hitUV: null,
-      zoneOffset: 0
+      hitFrame: null,
     }));
     if (newItems.length > 0) {
       setTattoos((prev) => [...prev, ...newItems]);
@@ -325,11 +270,23 @@ export default function App() {
 
   const handleDeleteTattoo = (id, e) => {
     if (e) e.stopPropagation();
-    setTattoos((prev) => prev.filter((t) => t.id !== id));
-    if (selectedTattooId === id) {
-      const remaining = tattoos.filter((t) => t.id !== id);
-      setSelectedTattooId(remaining.length > 0 ? remaining[0].id : null);
+    const target = tattoos.find((t) => t.id === id);
+    if (target?.url) {
+      URL.revokeObjectURL(target.url);
     }
+
+    setTattoos((prev) => {
+      const remaining = prev.filter((t) => t.id !== id);
+      if (selectedTattooId === id) {
+        setSelectedTattooId(remaining.length > 0 ? remaining[0].id : null);
+      }
+      return remaining;
+    });
+    setTattooTransforms((prev) => {
+      const next = { ...prev };
+      delete next[id];
+      return next;
+    });
     setContextMenu(null);
   };
 
@@ -402,71 +359,11 @@ export default function App() {
             برای مشاهده مناسب بوم سه‌بعدی و دسترسی کامل به ابزارهای تتو، لطفاً جهت گوشی یا تبلت خود را به حالت افقی (Landscape) تغییر دهید.
           </p>
           <style>{`
-            @keyframes spin { 
-              0% { transform: rotate(0deg); } 
-              100% { transform: rotate(360deg); } 
+            @keyframes spin {
+              0% { transform: rotate(0deg); }
+              100% { transform: rotate(360deg); }
             }
           `}</style>
-        </div>
-      )}
-
-      {/* Full Body UV Notice Modal */}
-      {showFullBodyModal && (
-        <div
-          style={{
-            position: 'fixed',
-            inset: 0,
-            zIndex: 200,
-            backgroundColor: 'rgba(0, 0, 0, 0.75)',
-            backdropFilter: 'blur(8px)',
-            display: 'flex',
-            alignItems: 'center',
-            justifyContent: 'center',
-            padding: '20px'
-          }}
-          onClick={() => setShowFullBodyModal(false)}
-        >
-          <div
-            style={{
-              backgroundColor: '#18181b',
-              border: '1px solid rgba(255, 255, 255, 0.12)',
-              borderRadius: '16px',
-              padding: '24px',
-              maxWidth: '440px',
-              width: '100%',
-              boxShadow: '0 20px 40px rgba(0,0,0,0.6)',
-              direction: 'rtl'
-            }}
-            onClick={(e) => e.stopPropagation()}
-          >
-            <div style={{ display: 'flex', alignItems: 'center', gap: '10px', marginBottom: '14px', color: '#60a5fa' }}>
-              <Info size={22} />
-              <h3 style={{ fontSize: '16px', fontWeight: '800', margin: 0, color: '#fff' }}>
-                راهنمای حالت مدل «بدن کامل»
-              </h3>
-            </div>
-            <p style={{ fontSize: '13px', color: '#d4d4d8', lineHeight: '1.8', margin: '0 0 20px 0' }}>
-              مدل بدن کامل اختصاصاً جهت جانمایی یکپارچه طرح‌ها در <strong>نواحی مرزی و اتصالات اندام‌ها</strong> (مانند اتصال کتف به بازو، سرشانه، یا پهلو به ران) طراحی شده است تا تتو بدون قطع‌شدگی اعمال شود.
-              <br /><br />
-              چنانچه قصد دارید طرحی عریض را به دور بازو، ساق، یا پهلو اجرا کنید، لطفاً از منوی مرحله اول، <strong>مدل اختصاصی همان عضو (دست، پا و...)</strong> را انتخاب فرمایید.
-            </p>
-            <button
-              onClick={() => setShowFullBodyModal(false)}
-              style={{
-                width: '100%',
-                padding: '10px',
-                backgroundColor: '#3b82f6',
-                color: '#fff',
-                border: 'none',
-                borderRadius: '8px',
-                fontSize: '13px',
-                fontWeight: '700',
-                cursor: 'pointer'
-              }}
-            >
-              متوجه شدم
-            </button>
-          </div>
         </div>
       )}
 
@@ -540,10 +437,7 @@ export default function App() {
             {BODY_PARTS.map((part) => (
               <div
                 key={part.id}
-                onClick={() => {
-                  setSelectedPart(part);
-                  setStep(2);
-                }}
+                onClick={() => handleSelectPart(part)}
                 style={{
                   display: 'flex',
                   alignItems: 'center',
@@ -628,6 +522,7 @@ export default function App() {
                 {tattoos.map((t) => (
                   <div
                     key={t.id}
+                    onClick={() => setSelectedTattooId(t.id)}
                     style={{
                       position: 'relative',
                       aspectRatio: '1/1',
@@ -638,7 +533,8 @@ export default function App() {
                       display: 'flex',
                       alignItems: 'center',
                       justifyContent: 'center',
-                      overflow: 'hidden'
+                      overflow: 'hidden',
+                      cursor: 'pointer'
                     }}
                   >
                     <img src={t.url} alt={t.name} style={{ maxWidth: '100%', maxHeight: '100%', objectFit: 'contain' }} />
@@ -742,67 +638,12 @@ export default function App() {
               <span style={{ color: '#3f3f46' }}>|</span>
 
               <button
-                onClick={handleToggleUVMode}
-                style={{
-                  display: 'flex',
-                  alignItems: 'center',
-                  gap: '5px',
-                  background: isUVMode ? 'rgba(147, 51, 234, 0.25)' : 'rgba(255,255,255,0.06)',
-                  color: isUVMode ? '#c084fc' : '#a1a1aa',
-                  border: '1px solid ' + (isUVMode ? '#9333ea' : 'rgba(255,255,255,0.1)'),
-                  padding: '5px 9px',
-                  borderRadius: '7px',
-                  cursor: 'pointer',
-                  fontSize: '12px',
-                  fontWeight: 'bold',
-                  transition: 'all 0.2s'
-                }}
-              >
-                <Layers size={13} />
-                <span>{isUVMode ? 'طرح عریض (فعال)' : 'طرح استاندارد'}</span>
-              </button>
-
-              {isUVMode && selectedPart.zones && selectedPart.zones.length > 0 && (
-                <div style={{ display: 'flex', gap: '3px', background: 'rgba(0,0,0,0.3)', padding: '2px', borderRadius: '6px' }}>
-                  {selectedPart.zones.map((zone) => (
-                    <button
-                      key={zone.id}
-                      onClick={() => setActiveUVZone(zone.id)}
-                      style={{
-                        background: activeUVZone === zone.id ? '#9333ea' : 'transparent',
-                        color: activeUVZone === zone.id ? '#fff' : '#a1a1aa',
-                        border: 'none',
-                        borderRadius: '5px',
-                        padding: '4px 7px',
-                        fontSize: '11px',
-                        cursor: 'pointer',
-                        fontWeight: activeUVZone === zone.id ? '700' : '400',
-                        whiteSpace: 'nowrap'
-                      }}
-                    >
-                      {zone.label}
-                    </button>
-                  ))}
-                </div>
-              )}
-
-              <button
-                onClick={() => setShowGuide(!showGuide)}
-                style={{ background: 'none', border: 'none', color: showGuide ? '#38bdf8' : '#71717a', cursor: 'pointer' }}
-                title="راهنما"
-              >
-                <HelpCircle size={15} />
-              </button>
-
-              <span style={{ color: '#3f3f46' }}>|</span>
-
-              <button
                 onClick={() => setIsPlacingMode(!isPlacingMode)}
                 style={{
                   background: isPlacingMode ? '#2563eb' : 'rgba(255,255,255,0.08)',
                   color: isPlacingMode ? '#fff' : '#a1a1aa',
                   border: '1px solid ' + (isPlacingMode ? '#3b82f6' : 'rgba(255,255,255,0.1)'),
-                  padding: '5px 9px',
+                  padding: '5px 10px',
                   borderRadius: '7px',
                   cursor: 'pointer',
                   fontSize: '12px',
@@ -810,6 +651,14 @@ export default function App() {
                 }}
               >
                 {isPlacingMode ? '🎯 لمس پوست (فعال)' : '🔄 چرخش ۳بعدی'}
+              </button>
+
+              <button
+                onClick={() => setShowGuide(!showGuide)}
+                style={{ background: 'none', border: 'none', color: showGuide ? '#38bdf8' : '#71717a', cursor: 'pointer', display: 'flex', alignItems: 'center' }}
+                title="راهنما"
+              >
+                <HelpCircle size={15} />
               </button>
             </div>
 
@@ -819,20 +668,22 @@ export default function App() {
                 top: '56px',
                 left: '14px',
                 zIndex: 30,
-                width: '280px',
+                width: '290px',
                 backgroundColor: 'rgba(24, 24, 27, 0.95)',
                 backdropFilter: 'blur(12px)',
-                border: '1px solid rgba(147, 51, 234, 0.3)',
+                border: '1px solid rgba(59, 130, 246, 0.35)',
                 borderRadius: '10px',
                 padding: '12px',
                 fontSize: '12px',
-                lineHeight: '1.6',
+                lineHeight: '1.7',
                 color: '#d4d4d8',
                 boxShadow: '0 10px 25px rgba(0,0,0,0.5)',
                 direction: 'rtl'
               }}>
-                <div style={{ fontWeight: '700', color: '#c084fc', marginBottom: '4px' }}>راهنمای انتخاب موضع:</div>
-                اگر طرح بسیار عریض است و روی انحنای عضو کش می‌آید، حالت «طرح عریض» را روشن کرده و زاویه مورد نظر عضو را انتخاب کنید تا طرح با چرخش طبیعی و بدون دفرمه شدن قرار گیرد.
+                <div style={{ fontWeight: '700', color: '#60a5fa', marginBottom: '6px' }}>راهنمای جانمایی تطبیقی:</div>
+                <div>• حالت <strong>لمس پوست</strong> را روشن کنید و روی هر نقطه از بدن کلیک کنید یا با نگه‌داشتن کلیک چپ طرح را روی پوست بلغزانید.</div>
+                <div>• طرح به‌صورت خودکار و بدون کشیدگی روی انحنای دست، سرشانه، پهلو و تمام اعضا می‌خوابد.</div>
+                <div>• میانبرها در حالت لمس پوست: <strong>Ctrl + کلیک وسط/راست</strong> برای اندازه و <strong>Shift + کلیک وسط/راست</strong> برای چرخش.</div>
               </div>
             )}
 
@@ -842,8 +693,6 @@ export default function App() {
               tattooTransforms={tattooTransforms}
               selectedTattooId={selectedTattooId}
               isPlacingMode={isPlacingMode}
-              isUVMode={isUVMode}
-              activeUVZone={activeUVZone}
               lightAngle={lightAngle}
               onPlaceTattoo={handlePlaceTattoo}
               onUpdateTransform={updateTransform}
@@ -1019,7 +868,7 @@ export default function App() {
                           />
 
                           <div style={{
-                            marginTop: '16px',
+                            marginTop: '14px',
                             paddingTop: '12px',
                             borderTop: '1px solid rgba(255,255,255,0.06)'
                           }}>
@@ -1030,6 +879,21 @@ export default function App() {
                               value={currentTransform.rotZ}
                               unit="°"
                               onChange={(v) => updateTransform('rotZ', v)}
+                            />
+                          </div>
+
+                          <div style={{
+                            marginTop: '14px',
+                            paddingTop: '12px',
+                            borderTop: '1px solid rgba(255,255,255,0.06)'
+                          }}>
+                            <PhysicsSlider
+                              label="شدت جوهر (Opacity)"
+                              min={30}
+                              max={100}
+                              value={currentTransform.opacity}
+                              unit="%"
+                              onChange={(v) => updateTransform('opacity', v)}
                             />
                           </div>
                         </>
@@ -1095,9 +959,9 @@ export default function App() {
                 width: '320px'
               }}>
                 <div>
-                  <div style={{ fontSize: '11px', color: '#71717a' }}>سیستم فعال:</div>
-                  <div style={{ fontSize: '12px', fontWeight: '700', color: '#f4f4f5' }}>
-                    {isUVMode ? 'موضع تطبیقی (انحنای عریض)' : 'پروجکشن استاندارد'}
+                  <div style={{ fontSize: '11px', color: '#71717a' }}>موتور تطبیق سطح:</div>
+                  <div style={{ fontSize: '12px', fontWeight: '700', color: '#60a5fa' }}>
+                    نگاشت ژئودزیک یکپارچه ({selectedPart.name})
                   </div>
                 </div>
 
