@@ -416,41 +416,61 @@ function BodyModel({
     }
   }, [isPlacingMode, modelPath]);
 
-  // Keyboard + Middle/Right drag shortcuts for quick Scale (Ctrl) and Rotation (Shift)
+  // Right-click drag rotates the selected tattoo; Ctrl + Middle/Right-click scales (in skin-placement mode)
   const dragStartRef = useRef(null);
+  const tattooTransformsRef = useRef(tattooTransforms);
+  const onUpdateTransformRef = useRef(onUpdateTransform);
+  tattooTransformsRef.current = tattooTransforms;
+  onUpdateTransformRef.current = onUpdateTransform;
+
   useEffect(() => {
     if (!isPlacingMode) return;
+    const domElement = gl.domElement;
 
-    const handleGlobalPointerDown = (e) => {
-      if (e.button === 1 || ((e.ctrlKey || e.shiftKey) && e.button === 2)) {
-        dragStartRef.current = {
-          x: e.clientX,
-          y: e.clientY,
-          ctrl: e.ctrlKey,
-          shift: e.shiftKey,
-          initScale: tattooTransforms[selectedTattooId]?.scale ?? 35,
-          initRot: tattooTransforms[selectedTattooId]?.rotZ ?? 0,
-        };
-        e.preventDefault();
+    const handleCanvasPointerDown = (e) => {
+      if (!selectedTattooId) return;
+      const isRightClick = e.button === 2;
+      const isMiddleClick = e.button === 1;
+      if (!isRightClick && !isMiddleClick) return;
+
+      let mode = null;
+      if (e.ctrlKey) {
+        mode = 'scale';
+      } else if (isRightClick || e.shiftKey) {
+        mode = 'rotate';
       }
+      if (!mode) return;
+
+      const current = tattooTransformsRef.current[selectedTattooId];
+      dragStartRef.current = {
+        mode,
+        x: e.clientX,
+        y: e.clientY,
+        initScale: current?.scale ?? 35,
+        initRot: current?.rotZ ?? 0,
+      };
+      setHoverFrame(null);
+      e.preventDefault();
     };
 
     const handleGlobalPointerMove = (e) => {
-      if (!dragStartRef.current || !selectedTattooId || !onUpdateTransform) return;
+      const drag = dragStartRef.current;
+      const updateTransform = onUpdateTransformRef.current;
+      if (!drag || !selectedTattooId || !updateTransform) return;
 
-      const deltaX = e.clientX - dragStartRef.current.x;
-      const deltaY = dragStartRef.current.y - e.clientY;
+      const deltaX = e.clientX - drag.x;
+      const deltaY = drag.y - e.clientY;
 
-      if (dragStartRef.current.ctrl) {
+      if (drag.mode === 'scale') {
         const newScale = Math.max(
           10,
-          Math.min(250, Math.round(dragStartRef.current.initScale + deltaY * 0.8))
+          Math.min(250, Math.round(drag.initScale + deltaY * 0.8))
         );
-        onUpdateTransform('scale', newScale);
-      } else if (dragStartRef.current.shift) {
-        let newRot = Math.round((dragStartRef.current.initRot + deltaX * 1.2) % 360);
+        updateTransform('scale', newScale);
+      } else if (drag.mode === 'rotate') {
+        let newRot = Math.round((drag.initRot + deltaX * 0.9) % 360);
         if (newRot < 0) newRot += 360;
-        onUpdateTransform('rotZ', newRot);
+        updateTransform('rotZ', newRot);
       }
     };
 
@@ -463,24 +483,31 @@ function BodyModel({
       }
     };
 
-    const handleContextMenu = (e) => {
-      if (e.ctrlKey || e.shiftKey) {
+    const handleWindowBlur = () => {
+      dragStartRef.current = null;
+      isDraggingTattooRef.current = false;
+    };
+
+    const handleCanvasContextMenu = (e) => {
+      if (selectedTattooId) {
         e.preventDefault();
       }
     };
 
-    window.addEventListener('pointerdown', handleGlobalPointerDown);
+    domElement.addEventListener('pointerdown', handleCanvasPointerDown);
+    domElement.addEventListener('contextmenu', handleCanvasContextMenu);
     window.addEventListener('pointermove', handleGlobalPointerMove);
     window.addEventListener('pointerup', handleGlobalPointerUp);
-    window.addEventListener('contextmenu', handleContextMenu);
+    window.addEventListener('blur', handleWindowBlur);
 
     return () => {
-      window.removeEventListener('pointerdown', handleGlobalPointerDown);
+      domElement.removeEventListener('pointerdown', handleCanvasPointerDown);
+      domElement.removeEventListener('contextmenu', handleCanvasContextMenu);
       window.removeEventListener('pointermove', handleGlobalPointerMove);
       window.removeEventListener('pointerup', handleGlobalPointerUp);
-      window.removeEventListener('contextmenu', handleContextMenu);
+      window.removeEventListener('blur', handleWindowBlur);
     };
-  }, [isPlacingMode, selectedTattooId, tattooTransforms, onUpdateTransform]);
+  }, [isPlacingMode, selectedTattooId, gl]);
 
   const computeHitFromEvent = useCallback(
     (e) => {
@@ -510,6 +537,10 @@ function BodyModel({
 
   const handlePointerMove = (e) => {
     if (!isPlacingMode || !selectedTattooId) return;
+    if (dragStartRef.current) {
+      setHoverFrame(null);
+      return;
+    }
     e.stopPropagation();
 
     // Throttle to ~60Hz so high-polling mice don't recompute unnecessarily

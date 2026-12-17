@@ -47,7 +47,6 @@ export function buildGeodesicMesh(geometry) {
   const rawTriCount = indexAttr ? Math.floor(indexAttr.count / 3) : Math.floor(rawCount / 3);
   const triVertsTemp = new Uint32Array(rawTriCount * 3);
   const faceNormalsTemp = new Float32Array(rawTriCount * 3);
-  const triMaxEdgeTemp = new Float32Array(rawTriCount);
   let triCount = 0;
 
   let edgeLenSum = 0;
@@ -84,7 +83,6 @@ export function buildGeodesicMesh(geometry) {
     triVertsTemp[triCount * 3] = a;
     triVertsTemp[triCount * 3 + 1] = b;
     triVertsTemp[triCount * 3 + 2] = c;
-    triMaxEdgeTemp[triCount] = Math.max(lab, lbc, lca);
 
     if (nLen > 1e-10) {
       faceNormalsTemp[triCount * 3] = nx / nLen;
@@ -102,21 +100,8 @@ export function buildGeodesicMesh(geometry) {
   const faceNormals = faceNormalsTemp.subarray(0, triCount * 3);
   const avgEdgeLen = edgeLenCount > 0 ? edgeLenSum / edgeLenCount : 0.12;
 
-  // Detect giant flat cut-cap triangles (armholes, waist, neck cuts on part GLBs).
-  // Normal skin triangles have edge lengths ~0.05..0.30 (~2.5x avg), while flat cap faces
-  // bridge across the entire limb opening (> 4x avg).
-  const capEdgeThreshold = avgEdgeLen * 3.8;
-  const triIsCap = new Uint8Array(triCount);
+  // Compute area-weighted smooth vertex normals across all skin triangles
   for (let t = 0; t < triCount; t++) {
-    if (triMaxEdgeTemp[t] > capEdgeThreshold) {
-      triIsCap[t] = 1;
-    }
-  }
-
-  // Compute area-weighted smooth vertex normals from valid skin triangles only
-  // (so sharp cut-cap faces never corrupt vertex normals near arm/neck boundaries)
-  for (let t = 0; t < triCount; t++) {
-    if (triIsCap[t]) continue;
     const a = triVerts[t * 3];
     const b = triVerts[t * 3 + 1];
     const c = triVerts[t * 3 + 2];
@@ -152,12 +137,11 @@ export function buildGeodesicMesh(geometry) {
     }
   }
 
-  // Build vertex -> skin triangles CSR and edge -> incident skin triangles map
+  // Build vertex -> triangles CSR and edge -> incident triangles map
   const vertTriCounts = new Uint32Array(weldedCount);
   const edgeToTris = new Map();
 
   for (let t = 0; t < triCount; t++) {
-    if (triIsCap[t]) continue;
     const a = triVerts[t * 3];
     const b = triVerts[t * 3 + 1];
     const c = triVerts[t * 3 + 2];
@@ -180,7 +164,7 @@ export function buildGeodesicMesh(geometry) {
     }
   }
 
-  // Build neighbor graph across smooth skin edges (skipping sharp >65deg cut creases)
+  // Build neighbor graph across skin edges (only blocking extreme >80 deg fold creases like armpit cuts)
   const neighborSets = Array.from({ length: weldedCount }, () => new Set());
   for (const [ek, tris] of edgeToTris.entries()) {
     let allowEdge = true;
@@ -191,8 +175,7 @@ export function buildGeodesicMesh(geometry) {
         faceNormals[t1] * faceNormals[t2] +
         faceNormals[t1 + 1] * faceNormals[t2 + 1] +
         faceNormals[t1 + 2] * faceNormals[t2 + 2];
-      // Block traversal across razor-sharp cut edges (> 68 degrees dihedral angle)
-      if (dot < 0.37) {
+      if (dot < 0.17) {
         allowEdge = false;
       }
     }
@@ -212,7 +195,6 @@ export function buildGeodesicMesh(geometry) {
   const vertTris = new Uint32Array(vertTriOffsets[weldedCount]);
   const vertTriCursor = new Uint32Array(vertTriOffsets);
   for (let t = 0; t < triCount; t++) {
-    if (triIsCap[t]) continue;
     const a = triVerts[t * 3];
     const b = triVerts[t * 3 + 1];
     const c = triVerts[t * 3 + 2];
@@ -266,7 +248,6 @@ export function buildGeodesicMesh(geometry) {
     normals,
     rawToWelded,
     triVerts,
-    triIsCap,
     triCount,
     avgEdgeLen,
     adjOffsets,
@@ -350,18 +331,8 @@ function smoothstep(edge0, edge1, x) {
  * smoothly transitioning to World Forward on perfectly horizontal surfaces (top of shoulder/head/arm),
  * so orbiting the camera NEVER tilts the tattoo!
  */
-export function computeLocalHitFrame(geoMesh, mesh, worldPoint, face, faceIndex) {
+export function computeLocalHitFrame(geoMesh, mesh, worldPoint, face) {
   if (!geoMesh || !face) return null;
-
-  // Reject clicks directly on flat mannequin cut-cap faces
-  if (
-    typeof faceIndex === 'number' &&
-    faceIndex >= 0 &&
-    faceIndex < geoMesh.triCount &&
-    geoMesh.triIsCap[faceIndex]
-  ) {
-    return null;
-  }
 
   const invWorld = new THREE.Matrix4().copy(mesh.matrixWorld).invert();
   const localPoint = worldPoint.clone().applyMatrix4(invWorld);
@@ -535,10 +506,10 @@ function runArapRelaxation(
     refX2[t] = x2;
     refY2[t] = y2;
 
-    // Clamped positive cotangent weights guarantee strictly SPD Laplacian
-    const w12 = Math.max(0.05, x2 / y2); // opposite i0
-    const w20 = Math.max(0.05, (l1 - x2) / y2); // opposite i1
-    const w01 = Math.max(0.05, (x2 * (x2 - l1) + y2 * y2) / (l1 * y2)); // opposite i2
+    // Clamped positive cotangent weights guarantee strictly SPD Laplacian even on elongated triangles
+    const w12 = Math.min(5.0, Math.max(0.05, x2 / y2)); // opposite i0
+    const w20 = Math.min(5.0, Math.max(0.05, (l1 - x2) / y2)); // opposite i1
+    const w01 = Math.min(5.0, Math.max(0.05, (x2 * (x2 - l1) + y2 * y2) / (l1 * y2))); // opposite i2
 
     cot01[t] = w01;
     cot12[t] = w12;
@@ -738,7 +709,6 @@ export function computeGeodesicDecalGeometry(
     positions,
     normals,
     triVerts,
-    triIsCap,
     adjOffsets,
     adjNeighbors,
     adjLengths,
@@ -976,8 +946,6 @@ export function computeGeodesicDecalGeometry(
       if (triVisitedStamp[tIdx] === triStamp) continue;
       triVisitedStamp[tIdx] = triStamp;
 
-      if (triIsCap[tIdx]) continue;
-
       const a = triVerts[tIdx * 3];
       const b = triVerts[tIdx * 3 + 1];
       const c = triVerts[tIdx * 3 + 2];
@@ -994,9 +962,6 @@ export function computeGeodesicDecalGeometry(
       const ub = geoU[b], vb = geoV[b];
       const uc = geoU[c], vc = geoV[c];
 
-      const cross2D = (ub - ua) * (vc - va) - (vb - va) * (uc - ua);
-      if (cross2D <= 1e-10) continue;
-
       const ax = positions[a * 3], ay = positions[a * 3 + 1], az = positions[a * 3 + 2];
       const bx = positions[b * 3], by = positions[b * 3 + 1], bz = positions[b * 3 + 2];
       const cx = positions[c * 3], cy = positions[c * 3 + 1], cz = positions[c * 3 + 2];
@@ -1009,10 +974,12 @@ export function computeGeodesicDecalGeometry(
       const d2bc = Math.hypot(uc - ub, vc - vb);
       const d2ca = Math.hypot(ua - uc, va - vc);
 
+      // Cut ONLY genuine wraparound cut-locus seams (where opposite wavefronts jump by >2.6x edge length).
+      // Do NOT discard slight local concave-valley foldovers before ARAP — ARAP unfolds them cleanly!
       if (
-        (d3ab > 1e-6 && d2ab > d3ab * 1.85) ||
-        (d3bc > 1e-6 && d2bc > d3bc * 1.85) ||
-        (d3ca > 1e-6 && d2ca > d3ca * 1.85)
+        (d3ab > 1e-6 && d2ab > d3ab * 2.6) ||
+        (d3bc > 1e-6 && d2bc > d3bc * 2.6) ||
+        (d3ca > 1e-6 && d2ca > d3ca * 2.6)
       ) {
         continue;
       }
@@ -1229,12 +1196,22 @@ export function computeGeodesicDecalGeometry(
     const ub = finalU[lb], vb = finalV[lb];
     const uc = finalU[lc], vc = finalV[lc];
 
-    const cross2D = (ub - ua) * (vc - va) - (vb - va) * (uc - ua);
-    if (cross2D <= 1e-10) continue;
-
     const ga = patchVertIds[la] * 3;
     const gb = patchVertIds[lb] * 3;
     const gc = patchVertIds[lc] * 3;
+
+    // Guard against grossly inverted wraparound artifacts while never poking holes in concave grooves or slivers
+    const cross2D = (ub - ua) * (vc - va) - (vb - va) * (uc - ua);
+    if (cross2D < -1e-4) {
+      const e1x = positions[gb] - positions[ga], e1y = positions[gb + 1] - positions[ga + 1], e1z = positions[gb + 2] - positions[ga + 2];
+      const e2x = positions[gc] - positions[ga], e2y = positions[gc + 1] - positions[ga + 1], e2z = positions[gc + 2] - positions[ga + 2];
+      const area2x3D = Math.hypot(
+        e1y * e2z - e1z * e2y,
+        e1z * e2x - e1x * e2z,
+        e1x * e2y - e1y * e2x
+      );
+      if (cross2D < -area2x3D * 0.35) continue;
+    }
 
     outPositions.push(
       positions[ga], positions[ga + 1], positions[ga + 2],
